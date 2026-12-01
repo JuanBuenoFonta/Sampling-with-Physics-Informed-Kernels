@@ -1,0 +1,134 @@
+include("Structure.jl")
+Basis = SinBasis
+#Basis = PolyBasis
+#Basis = RPolyBasis
+
+
+function actiona(t,phi, m0_2, m1_2, l0, l1)
+    return 0.5.*(m0_2 .+ t.*(m1_2 - m0_2)).*phi.^2 .+ 0.25.*(l0 .+ t.*(l1-l0)).*phi.^4
+end
+
+function dSdt(phi, m0_2, m1_2, l0, l1)
+    return 0.5.*(m1_2 - m0_2).*phi.^2 .+ 0.25.*(l1-l0).*phi.^4
+end
+
+function dSdphi(t, phi, m0_2, m1_2, l0, l1)
+    return (m0_2 .+ t.*(m1_2 - m0_2)).*phi .+ (l0 .+ t.*(l1-l0)).*phi.^3
+end
+
+
+#dbdphi(D) = [phi -> ForwardDiff.derivative(x -> f(x), phi) for f in b(D)]
+#function phi_dot(phi, k)
+#    return dot([f.(phi) for f in b(length(k))], k)
+#end
+
+#print([f.([2,3,4]) for f in Basis(3)])
+
+
+function dSdtdB(t,phi,m0_2,m1_2,l0,l1,D)
+    basis = Basis(D)    
+    B = evaluatep(phi,basis)
+    return dSdphi.(t, phi, m0_2, m1_2, l0, l1).*B
+end
+
+#println(dSdtdB(1,[2,3,4], 1, -2, 0, 0.5, 4))
+
+function Lphi_d(t, phi, m0_2, m1_2, l0, l1, D)
+    basis = Basis(D)
+    dB = evaluatep_dphi(phi,basis)
+    BdS = dSdtdB(t,phi,m0_2,m1_2,l0,l1,D)
+    return dB - BdS
+end
+
+#println(Lphi_d(1,[2,3,4], 1, -2, 0, 0.5, 4))
+
+function Lphi_dX(t, phi, m0_2, m1_2, l0, l1, D, X)
+    X_vec = ones(length(phi))*X
+    return Lphi_d(t, X_vec, m0_2, m1_2, l0, l1, D)
+end
+
+function Amat(t, phi, m0_2, m1_2, l0, l1, D, X)
+    return Lphi_d(t, phi, m0_2, m1_2, l0, l1, D) - Lphi_dX(t, phi, m0_2, m1_2, l0, l1, D, X)
+end
+
+function bvec(phi, m0_2, m1_2, l0, l1, X)
+    X_vec = ones(length(phi))*X
+    return dSdt(phi, m0_2, m1_2, l0, l1) - dSdt(X_vec, m0_2, m1_2, l0, l1)
+end
+
+function sampler(mu, sigma, n)
+    d = Normal(mu, sigma)
+    return rand(d, n)
+end
+
+
+function timesteps(m)
+    points = range(0, 1, m+1)
+    collect(points)
+end
+
+function system_solver(m,n,D,m0_2,m1_2,l0,l1,X)
+    basis = Basis(D)    
+    weights = Vector{Vector{Float64}}([zeros(D)])
+    time = timesteps(m)
+    Dt = time[2]
+    sigma = (m0_2)^(-0.5)
+    phi = sampler(0, sigma, n)   
+
+    for t in time  
+        B = evaluatep(phi,basis)
+        phi += B*last(weights)*Dt
+        #println(phi)
+
+        A = Amat(t, phi, m0_2, m1_2, l0, l1, D, X)
+        d = bvec(phi, m0_2, m1_2, l0, l1, X)
+        k = A \ d
+
+        push!(weights, k)
+    end
+
+    B = evaluatep(phi,basis)
+    phi_f = phi + B*last(weights)*Dt
+
+    popfirst!(weights)
+    return weights, phi_f
+end
+
+
+n = 10000
+m = 100
+m0_2 = 1.0
+m1_2 = -2.0
+l0 = 0.0
+l1 = 0.5
+X = 0
+t = 0
+D = 60
+
+
+weights, phi_f = system_solver(m, n, D, m0_2, m1_2, l0, l1, X)
+#@save "weight_input" weights
+#@save "phi_f2" phi_f
+#println(last(weights))
+
+#s = 250
+#x = collect(LinRange(-2.5, 2.5, s))
+#basis = Basis(D)
+#B = evaluatep(x, basis)
+#y = B*last(weights)
+#@save "y2" y
+#scatter(x,y)
+
+
+bin_width = 0.05
+edges = minimum(phi_f):bin_width:maximum(phi_f)
+
+histogram(phi_f, bins=edges, xlims=(-4, 4))
+
+#print(phi_f)
+#histogram(phi_f)
+
+#println(phi_dot.([2,3],Ref([2,3,4])))
+
+#k = [1,2,3]
+#print([f.(2) for f in b(length(k))])
